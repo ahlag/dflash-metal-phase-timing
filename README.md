@@ -63,6 +63,16 @@ Drafts: `RedHatAI/Qwen3-8B-speculator.dflash`, `z-lab/Qwen3-8B-DFlash-b16`.
 
 Draft: `z-lab/Qwen3-4B-DFlash-b16`.
 
+### Verify cost by row count
+
+Qwen3-8B, RedHat draft, batch 1. A step with draft width K sends K+1 rows through the target. K=4 and K=6 are single runs; the rest are medians of three.
+
+| Rows | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Verify ms | 16.4 | 18.1 | 19.6 | 21.2 | 23.7 | 32.5 | 36.3 | 38.8 |
+
+The cost steps up between 5 and 6 rows. The cause is not identified. A stack of MLX 4-bit quantized matmuls timed alone grows smoothly across the same row counts, so it is not that kernel by itself.
+
 ## Limits
 
 - One machine and two target sizes. Most arms repeat within 3%.
