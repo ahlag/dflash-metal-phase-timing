@@ -5,7 +5,7 @@ B=$(cd "$(dirname "$0")" && pwd)
 cd $W; export HF_HUB_OFFLINE=1 SIZE=4B
 run() { [[ -f $B/results/$1.json ]] && return; echo "== $1"; "${@:2}" 2>&1 | grep -E '^\{"batch_size"|Error|Traceback'; }
 for r in 1 2 3; do
-  export RUN=-4b-main-r$r
+  export RUN=-4b-${TAG:-main}-r$r
   run phase-none$RUN .venv-vllm-metal/bin/python $B/phase_timing.py none
   for k in 1 2 3 5 7; do
     run phase-zlab-k$k$RUN .venv-vllm-metal/bin/python $B/phase_timing.py zlab $k

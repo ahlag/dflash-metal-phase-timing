@@ -33,6 +33,7 @@ import glob
 import json
 import os
 import statistics
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -182,7 +183,36 @@ def summarize(all_steps, batch_size):
     return result
 
 
+def gpu_probe_ms():
+    """Fixed MLX workload; about 57 ms on a quiet M5 Pro (112 ms on 2026-12-05). A run where this
+    doubles was taken in the slow state seen on 2026-12-05/06 and is suspect."""
+    import mlx.core as mx
+
+    big = mx.random.normal((4096, 4096))
+    times = []
+    for _ in range(4):
+        y = big
+        for _ in range(8):
+            y = (y @ big) * 1e-3
+        start = time.perf_counter()
+        mx.eval(y)
+        times.append(1e3 * (time.perf_counter() - start))
+    return min(times[1:])
+
+
+def host_state():
+    """Memory headroom and load at start; other load on the machine skews timing."""
+    out = lambda *cmd: subprocess.run(cmd, capture_output=True, text=True).stdout  # noqa: E731
+    return {
+        "memory_free": out("memory_pressure").strip().splitlines()[-1].split(": ")[-1],
+        "swap": out("sysctl", "-n", "vm.swapusage").split("free")[0].strip(),
+        "load_1m": os.getloadavg()[0],
+        "gpu_probe_ms": gpu_probe_ms(),
+    }
+
+
 def main():
+    host = host_state()
     install()
     from vllm import LLM, SamplingParams
 
@@ -221,8 +251,9 @@ def main():
             measured.extend(steps())
         summary = summarize(measured, batch_size)
         if summary:
+            summary["host"] = host
             results.append(summary)
-            print(json.dumps({k_: round(v, 2) for k_, v in summary.items()}))
+            print(json.dumps({k_: v if k_ == "host" else round(v, 2) for k_, v in summary.items()}))
     name = f"phase-{arm}" + (f"-k{k}" if k else "") + ("-fine" if fine else "")
     name += "-sched" if os.environ.get("SCHEDULE") else ""
     name += os.environ.get("RUN", "")  # e.g. RUN=-main-r1 keeps repeats apart

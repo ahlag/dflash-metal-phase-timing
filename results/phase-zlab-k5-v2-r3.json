@@ -1,0 +1,58 @@
+[
+ {
+  "batch_size": 1,
+  "steps": 404,
+  "wall_ms": 40.019083447987214,
+  "execute_ms": 24.438875494524837,
+  "target_ms": 5.745291477069259,
+  "propose_ms": 9.751792007591575,
+  "other_ms": 0.08312446880154312,
+  "tokens_per_step": 2.4554455445544554,
+  "ms_per_token": 16.29809446873673,
+  "tokens_per_s": 60.339957265661575,
+  "async_eval_cpu_ms": 2.498478999999776,
+  "width": 5,
+  "rows": 5.9405940594059405,
+  "reqs": 1,
+  "_reconcile_request_lifecycle": 0.0009579816833138466,
+  "_update_cached_request_blocks": 0.000500003807246685,
+  "_collect_cached_requests": 0.0004169996827840805,
+  "_start_paged_forward": 24.400207999860868,
+  "mx.eval": 15.294291020836681,
+  "mx.async_eval": 23.59906252240762,
+  "mx.synchronize": 0.0,
+  "host": {
+   "memory_free": "80%",
+   "swap": "total = 6144.00M  used = 5368.25M",
+   "load_1m": 3.73876953125
+  }
+ },
+ {
+  "batch_size": 4,
+  "steps": 514,
+  "wall_ms": 76.22702102526091,
+  "execute_ms": 54.179957980522886,
+  "target_ms": 10.305415984475985,
+  "propose_ms": 11.789166979724541,
+  "other_ms": -0.047519919462502,
+  "tokens_per_step": 2.260214007782101,
+  "ms_per_token": 33.725576765211194,
+  "tokens_per_s": 107.11522789997174,
+  "async_eval_cpu_ms": 2.750146000000342,
+  "width": 5,
+  "rows": 20.140077821011673,
+  "reqs": 3.40272373540856,
+  "_reconcile_request_lifecycle": 0.0009999785106629133,
+  "_update_cached_request_blocks": 0.000667001586407423,
+  "_collect_cached_requests": 0.0005410402081906796,
+  "_start_paged_forward": 54.110646015033126,
+  "mx.eval": 21.873396006412804,
+  "mx.async_eval": 53.320208011427894,
+  "mx.synchronize": 0.0,
+  "host": {
+   "memory_free": "80%",
+   "swap": "total = 6144.00M  used = 5368.25M",
+   "load_1m": 3.73876953125
+  }
+ }
+]
