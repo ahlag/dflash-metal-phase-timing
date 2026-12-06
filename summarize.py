@@ -6,11 +6,11 @@ import statistics as st
 import sys
 from collections import defaultdict
 
-tag = sys.argv[1] if len(sys.argv) > 1 else "-main-r"  # "-4b-main-r" for Qwen3-4B
+tag = sys.argv[1] if len(sys.argv) > 1 else "-v2-r"  # "-4b-v2-r" for Qwen3-4B, "-fine-main-r" for the FINE split
 runs = defaultdict(list)
 for path in glob.glob(f"results/phase-*{tag}[0-9].json"):
     arm = re.sub(rf"{tag}\d$", "", path.split("phase-")[1][:-5])
-    if tag == "-main-r" and arm.endswith("-4b"):
+    if tag == "-v2-r" and arm.endswith("-4b"):
         continue
     for row in json.load(open(path)):
         runs[(arm, row["batch_size"])].append(row)
