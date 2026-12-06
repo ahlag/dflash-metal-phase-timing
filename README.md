@@ -2,6 +2,9 @@
 
 Per-phase wall time of one engine step in [vllm-metal](https://github.com/vllm-project/vllm-metal)'s MLX backend, with and without DFlash speculative decoding. It answers one question: when DFlash is slower than no speculation, where does the step time go?
 
+> [!WARNING]
+> The result tables below are under review. A control run on 2026-12-06 on the same machine and commit measured every arm 1.6 to 2 times faster (no speculation: 59.5 tok/s at batch 1, against 36.6 in the table), with a different ranking of arms. The earlier runs were probably slowed by other load on the machine. Do not rely on these numbers until they are re-measured.
+
 ## Method
 
 `phase_timing.py` runs an in-process `vllm.LLM` and wraps three boundaries the Metal model runner already has. It adds no GPU syncs.
