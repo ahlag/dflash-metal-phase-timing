@@ -71,13 +71,95 @@ Qwen3-8B, RedHat draft, batch 1. A step with draft width K sends K+1 rows throug
 |---|---|---|---|---|---|---|---|---|
 | Verify ms | 16.4 | 18.1 | 19.6 | 21.2 | 23.7 | 32.5 | 36.3 | 38.8 |
 
-The cost steps up between 5 and 6 rows. The cause is not identified. A stack of MLX 4-bit quantized matmuls timed alone grows smoothly across the same row counts, so it is not that kernel by itself.
+The cost steps up between 5 and 6 rows. The next section shows the same step without speculation and traces it to MLX's 4-bit quantized matmul.
+
+### Row cost without speculation
+
+One-token decode steps on Qwen3-8B-4bit with no drafter, one row per request, mean of two rounds. `BATCH_SIZES=1,...,12 phase_timing.py none` for vllm-metal, `row_cost_mlx.py` for plain `mlx_lm` with a 200-token context.
+
+| Rows | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| vllm-metal, ms | 17.0 | 18.5 | 20.1 | 23.0 | 26.9 | 34.0 | 40.5 | 40.8 | 46.9 | 47.9 | 59.6 | 60.3 |
+| vllm-metal, `VLLM_METAL_DISABLE_GQA_DECODE=1`, ms | 16.5 | 17.3 | 19.0 | 21.5 | 25.8 | 31.9 | 38.2 | 38.7 | 45.5 | 46.5 | 58.0 | 58.5 |
+| plain `mlx_lm`, ms | 17.0 | 17.7 | 19.3 | 21.1 | 23.8 | 30.8 | 36.7 | 37.0 | 42.8 | 43.4 | 54.2 | 54.5 |
+| vllm-metal, tok/s | 58 | 108 | 149 | 175 | 188 | 177 | 174 | 196 | 192 | 208 | 183 | 199 |
+
+The step between 5 and 6 rows needs no speculation, and plain `mlx_lm` shows the same curve, so the cost is below vllm-metal. Throughput stops growing at about 4 rows. Whether the default run took the GQA decode route was not confirmed.
+
+`row_split_mlx.py` splits the plain `mlx_lm` step. "Blocks without attention" runs the norms, the four attention projections and the MLP of all 36 blocks on a random `bfloat16` input, which is the 4-bit quantized linears. The remainder is attention over the context and the embedding lookup.
+
+| Rows | Full step | Blocks without attention | Output head | Remainder |
+|---|---|---|---|---|
+| 1 | 16.9 | 14.7 | 1.4 | 0.8 |
+| 4 | 23.5 | 19.3 | 1.6 | 2.5 |
+| 5 | 26.0 | 21.6 | 1.8 | 2.6 |
+| 6 | 33.5 | 28.2 | 2.5 | 2.8 |
+| 8 | 39.2 | 33.4 | 3.0 | 2.8 |
+| 12 | 56.5 | 48.3 | 4.7 | 3.5 |
+
+From 1 to 12 rows the step grows by 39.6 ms: 33.6 ms in the quantized linears, 3.3 ms in the output head, 2.7 ms in the rest.
+
+`dense_probe.py` times a synthetic stack with the same layer shapes (36 x four 4096x4096, two 4096 to 12288, one 12288 to 4096), once with 4-bit weights and once with dense `bfloat16` weights. MLX 0.32.4, ms per pass:
+
+| Rows | 1 | 4 | 6 | 8 | 12 | 16 | 24 | 32 |
+|---|---|---|---|---|---|---|---|---|
+| 4-bit quantized | 16.8 | 22.8 | 33.3 | 41.8 | 62.8 | 60.1 | 76.2 | 63.9 |
+| dense `bfloat16` | 55.7 | 56.1 | 55.4 | 55.6 | 58.8 | 57.6 | 58.2 | 59.1 |
+
+The dense stack is flat, so the per-row cost belongs to the quantized kernel and is not a compute limit of the GPU. The quantized cost is not monotonic in the row count.
+
+`qmm_alternatives_probe.py` times each layer shape alone. MLX picks the kernel from the row count; for the 4096 to 12288 projection the switch sits at 13 rows (microseconds per call):
+
+| Rows | 1 | 5 | 6 | 8 | 12 | 13 | 16 |
+|---|---|---|---|---|---|---|---|
+| 4096 to 12288 | 103 | 150 | 198 | 257 | 400 | 208 | 193 |
+| 4096 to 4096 | 31 | 53 | 73 | 87 | 131 | 158 | 176 |
+| 12288 to 4096 | 101 | 166 | 219 | 278 | 432 | 533 | 536 |
+
+`pad_rows_probe.py` checks that reading in a real model: it pads only the MLP gate and up projections to 13 rows in plain `mlx_lm` and times decode steps. It is an experiment, not a proposed change.
+
+| Rows | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
+|---|---|---|---|---|---|---|---|
+| stock, ms | 31.0 | 36.8 | 37.3 | 44.0 | 45.6 | 57.3 | 57.6 |
+| padded, ms | 30.8 | 37.1 | 37.1 | 40.2 | 42.1 | 48.1 | 48.3 |
+
+Which kernel switch produces the step between 5 and 6 rows is not identified.
+
+### Batch 2 and 3
+
+RedHat draft, Qwen3-8B-4bit, tok/s, mean of two rounds (`BATCH_SIZES=2,3`).
+
+| Arm | Batch 2 | Batch 3 |
+|---|---|---|
+| no speculation | 113.0 | 155.5 |
+| K=1 | 105.9 | 119.1 |
+| K=2 | 102.4 | 114.3 |
+| K=3 | 101.4 | 106.1 |
+| K=3, schedule `[[1,1,3],[2,4,0]]` (K=0 here) | 100.7 | 139.3 |
+
+No width beats no speculation from batch 2. The draft costs about 10 ms per step at any batch size, while batching has already cut the cost per token without speculation from 16.5 ms to 8.8 ms.
+
+### HTTP serving
+
+`serve_sweep.sh`: `vllm serve` and `vllm bench serve` on the same commit, 128 output tokens, 24 prompts at concurrency 1 and 48 at concurrency 4, two rounds. Output tok/s, mean of the two rounds; round 2 ran 10 to 15% below round 1 in every arm.
+
+| Arm | Concurrency 1 | vs none | Concurrency 4 | vs none |
+|---|---|---|---|---|
+| no speculation | 52.3 | | 128.7 | |
+| RedHat K=3 | 60.8 | +16% | 100.8 | -22% |
+| z-lab K=3 | 54.8 | +5% | 94.2 | -27% |
+| RedHat K=7 | 45.5 | -13% | 98.8 | -23% |
+| z-lab K=7 | 39.7 | -24% | 90.8 | -29% |
+
+Serving counts whole requests, including time to first token; the in-process tables count steady decode steps only.
 
 ## Limits
 
 - One machine and two target sizes. Most arms repeat within 3%.
 - The machine has a slow state that halves throughput. A first sweep on 2026-12-05/06 ran entirely in it (no speculation at 36.6 tok/s against 60.3 here) and was discarded; a fixed MLX matmul probe took 112 ms then and 57 ms for these runs. Two Qwen3-4B runs in this sweep (z-lab K=1 and K=2, round 3) also hit it, which is the low end of their ranges. The cause is not identified. Each result file now records a `host` block; runs made after this sweep also record the probe time there.
-- In-process harness, not HTTP serving, so absolute speeds differ from `vllm bench serve`.
+- The phase tables come from the in-process harness, so absolute speeds differ from `vllm bench serve`; see HTTP serving above.
+- All prompts are short (a few hundred tokens). Long contexts are not measured.
+- The MLX probes use synthetic weights and MLX 0.32.4 only. PyTorch MPS is not measured.
 - The two batch sizes use different prompt sets, so tokens per step is not comparable across them.
 - Requests finish at different steps under speculation; batch 4 averages 3.0 to 3.8 active requests per step.
 - Why `mx.async_eval` blocks is not traced.
@@ -91,6 +173,18 @@ Clone next to a vllm-metal checkout with its virtualenv at `.venv-vllm-metal`, o
 ./sweep_4b.sh              # Qwen3-4B, z-lab draft
 python summarize.py              # 8B table
 python summarize.py -4b-v2-r     # 4B table
+./serve_sweep.sh           # HTTP serving, results in results/serve
+```
+
+Row cost, from the vllm-metal directory:
+
+```bash
+BATCH_SIZES=1,2,3,4,5,6,7,8,9,10,11,12 RUN=-rows-r1 .venv-vllm-metal/bin/python ../dflash-metal-phase-timing/phase_timing.py none
+.venv-vllm-metal/bin/python ../dflash-metal-phase-timing/row_cost_mlx.py
+.venv-vllm-metal/bin/python ../dflash-metal-phase-timing/row_split_mlx.py
+.venv-vllm-metal/bin/python ../dflash-metal-phase-timing/dense_probe.py
+.venv-vllm-metal/bin/python ../dflash-metal-phase-timing/qmm_alternatives_probe.py
+.venv-vllm-metal/bin/python ../dflash-metal-phase-timing/pad_rows_probe.py
 ```
 
 One arm by hand, from the vllm-metal directory:

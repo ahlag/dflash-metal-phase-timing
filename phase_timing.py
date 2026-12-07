@@ -50,7 +50,7 @@ DRAFTS = {
 TARGET = f"mlx-community/Qwen3-{SIZE}-4bit"
 OUTPUT_LEN = 128
 PROMPTS_PER_BATCH_SIZE = 8  # batches per batch size
-BATCH_SIZES = (1, 4)
+BATCH_SIZES = tuple(int(b) for b in os.environ.get("BATCH_SIZES", "1,4").split(","))
 SUBPHASES = (
     "_reconcile_request_lifecycle",
     "_update_cached_request_blocks",
@@ -227,7 +227,7 @@ def main():
     llm = LLM(
         model=TARGET,
         max_model_len=4096,
-        max_num_seqs=4,
+        max_num_seqs=max(4, *BATCH_SIZES),
         max_num_batched_tokens=2048,
         enable_prefix_caching=False,
         generation_config="vllm",
