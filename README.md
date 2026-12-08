@@ -153,13 +153,61 @@ No width beats no speculation from batch 2. The draft costs about 10 ms per step
 
 Serving counts whole requests, including time to first token; the in-process tables count steady decode steps only.
 
+### MLX 0.32.5
+
+Everything above is MLX 0.32.4, which vllm-metal `576f9b2` pins. The tables below repeat the runs on the same commit with only `mlx` and `mlx-metal` moved to 0.32.5 and the native kernels rebuilt from source (they compiled unchanged). 0.32.5 adds staged affine quantized matmul kernels ([mlx#4682](https://github.com/ml-explore/mlx/pull/4682)).
+
+Target-only decode step, one row per request, mean of two rounds:
+
+| Rows | 1 | 2 | 4 | 6 | 8 | 10 | 12 | 14 | 16 |
+|---|---|---|---|---|---|---|---|---|---|
+| vllm-metal, MLX 0.32.4, ms | 17.0 | 18.5 | 23.0 | 34.0 | 40.8 | 47.9 | 60.3 | | |
+| vllm-metal, MLX 0.32.5, ms | 16.4 | 17.3 | 19.2 | 20.7 | 20.9 | 22.2 | 23.0 | 23.2 | 23.9 |
+| plain `mlx_lm`, MLX 0.32.5, ms | 17.0 | 17.7 | 19.4 | 20.2 | 20.9 | 21.4 | 22.5 | | |
+| vllm-metal, MLX 0.32.5, tok/s | 60 | 115 | 210 | 291 | 380 | 449 | 518 | 593 | 663 |
+
+In-process harness, RedHat draft, tok/s. 0.32.4 is the median of three rounds from the first table, 0.32.5 the mean of two:
+
+| Arm | Batch 1, 0.32.4 | Batch 1, 0.32.5 | Batch 4, 0.32.4 | Batch 4, 0.32.5 |
+|---|---|---|---|---|
+| no speculation | 60.3 | 58.7 | 175.5 | 203.5 |
+| K=1 | 65.3 | 64.7 | 134.3 | 202.1 |
+| K=2 | 81.8 | 82.2 | 122.1 | 243.9 |
+| K=3 | 88.9 | 95.8 | 137.0 | 258.7 |
+| K=5 | 73.8 | 109.8 | 132.2 | 221.0 |
+| K=7 | 65.8 | 116.7 | 130.4 | 213.8 |
+| K=3, schedule `[[1,1,3],[2,4,0]]` | 87.5 | 96.5 | 158.9 | 185.8 |
+
+The no-speculation figure at batch 1 on 0.32.5 had one low round (56.8); the other round and both row sweeps gave 60.4 to 60.6. A 0.32.4 control run at the end of the session gave 60.5 and 188.8 tok/s.
+
+HTTP serving with `serve_sweep.sh`, output tok/s, mean of two rounds, percentages against no speculation on the same MLX version:
+
+| Arm | c=1, 0.32.4 | c=1, 0.32.5 | c=4, 0.32.4 | c=4, 0.32.5 |
+|---|---|---|---|---|
+| no speculation | 52.3 | 53.6 | 128.7 | 157.5 |
+| RedHat K=3 | 60.8 (+16%) | 67.9 (+27%) | 100.8 (-22%) | 178.3 (+13%) |
+| z-lab K=3 | 54.8 (+5%) | 62.3 (+16%) | 94.2 (-27%) | 174.5 (+11%) |
+| RedHat K=7 | 45.5 (-13%) | 75.1 (+40%) | 98.8 (-23%) | 154.4 (-2%) |
+| z-lab K=7 | 39.7 (-24%) | 67.2 (+25%) | 90.8 (-29%) | 146.5 (-7%) |
+
+vllm-metal's `tools/check_parity` (Qwen3-8B-4bit, 32 tokens, batch sizes 1, 2 and 4, top-k 5):
+
+| Run | EXACT | TOP_K_MATCH | FAIL |
+|---|---|---|---|
+| plain serving, MLX 0.32.4 | 84 | 36 | 0 |
+| plain serving, MLX 0.32.5 | 79 | 41 | 0 |
+| DFlash K=3, MLX 0.32.4 | 260 | 100 | 0 |
+| DFlash K=3, MLX 0.32.5 | 250 | 110 | 0 |
+
+The synthetic probes above (`dense_probe.py`, `qmm_alternatives_probe.py`, `pad_rows_probe.py`) build their weights with `mx.quantize`, which gives `float32` scales and biases. The checkpoint stores them as `bfloat16`. On 0.32.4 the two behave alike. On 0.32.5 the new kernels apply only to the `bfloat16` case, so those probes do not show the improvement; `scales_probe.py` shows the difference (16 rows: 36.7 ms with `float32` scales, 17.4 ms with `bfloat16`).
+
 ## Limits
 
 - One machine and two target sizes. Most arms repeat within 3%.
 - The machine has a slow state that halves throughput. A first sweep on 2026-12-05/06 ran entirely in it (no speculation at 36.6 tok/s against 60.3 here) and was discarded; a fixed MLX matmul probe took 112 ms then and 57 ms for these runs. Two Qwen3-4B runs in this sweep (z-lab K=1 and K=2, round 3) also hit it, which is the low end of their ranges. The cause is not identified. Each result file now records a `host` block; runs made after this sweep also record the probe time there.
 - The phase tables come from the in-process harness, so absolute speeds differ from `vllm bench serve`; see HTTP serving above.
 - All prompts are short (a few hundred tokens). Long contexts are not measured.
-- The MLX probes use synthetic weights and MLX 0.32.4 only. PyTorch MPS is not measured.
+- The MLX 0.32.5 runs are one machine (M5 Pro), one model and two rounds; other chips are not measured. PyTorch MPS is not measured.
 - The two batch sizes use different prompt sets, so tokens per step is not comparable across them.
 - Requests finish at different steps under speculation; batch 4 averages 3.0 to 3.8 active requests per step.
 - Why `mx.async_eval` blocks is not traced.
@@ -173,7 +221,7 @@ Clone next to a vllm-metal checkout with its virtualenv at `.venv-vllm-metal`, o
 ./sweep_4b.sh              # Qwen3-4B, z-lab draft
 python summarize.py              # 8B table
 python summarize.py -4b-v2-r     # 4B table
-./serve_sweep.sh           # HTTP serving, results in results/serve
+./serve_sweep.sh           # HTTP serving, results in results/serve (set OUT for another folder)
 ```
 
 Row cost, from the vllm-metal directory:

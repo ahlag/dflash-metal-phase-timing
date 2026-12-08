@@ -3,7 +3,7 @@
 set -u
 W=${VLLM_METAL_DIR:-$(cd "$(dirname "$0")/../vllm-metal" && pwd)}
 B=$(cd "$(dirname "$0")" && pwd)
-O=$B/results/serve; mkdir -p $O
+O=${OUT:-$B/results/serve}; mkdir -p $O
 BIN=$W/.venv-vllm-metal/bin
 HUB=~/.cache/huggingface/hub
 ZLAB=$(ls -d $HUB/models--z-lab--Qwen3-8B-DFlash-b16/snapshots/*/ | head -1)
